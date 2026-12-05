@@ -2,7 +2,7 @@
 
 A skill for AI agents (Claude Code, Codex, Cursor…) that **enlarges and sharpens photos with AI, 100% on your own computer**.
 
-Tell your agent « agrandis cette photo », « rends ce dossier plus net » or "upscale this photo": it makes the image 2, 3 or 4 times bigger and sharper.
+Tell your agent "upscale this photo" or "make this folder sharper" (in any language): it makes the image 2, 3 or 4 times bigger and sharper.
 
 ## Why it is different
 
@@ -26,4 +26,4 @@ bash scripts/upscale.sh [--fast] [--scale 2|3|4] [--format jpg|png|webp] <photo 
 ## Credits
 
 - Engine: [Upscayl NCNN](https://github.com/upscayl/upscayl-ncnn) (AGPL-3.0) and models from [Upscayl](https://github.com/upscayl/upscayl), based on [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) by Xintao Wang. They are downloaded from their official pages, not redistributed here.
-- Skill by Maison Akasha (https://maisonakashayoga.fr), made during the « Bras Droit IA » training by Melvynx. MIT license for the skill itself.
+- Skill by Maison Akasha (https://maisonakashayoga.fr), made during the "Bras Droit IA" training by Melvynx. MIT license for the skill itself.
