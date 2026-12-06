@@ -146,8 +146,17 @@ jobs:
           $icd = Get-ChildItem $m -Recurse -Filter 'lvp_icd.x86_64.json' | Select-Object -First 1
           if (-not $icd) { throw 'lavapipe ICD not found in the Mesa archive' }
           $env:VK_DRIVER_FILES = $icd.FullName; $env:VK_ICD_FILENAMES = $icd.FullName
+          Write-Host "ICD: $($icd.FullName)"; Get-Content $icd.FullName | Write-Host
+          Write-Host "vulkan-1.dll version: $((Get-Item C:\Windows\System32\vulkan-1.dll).VersionInfo.FileVersion)"
           $L = Join-Path $env:PHOTO_UPSCALE_HOME "gpus-$env:ENGINE_TAG.txt"
           if (Test-Path $L) { Move-Item $L "$L.before-lavapipe" -Force }
+          $bin = Get-ChildItem $env:PHOTO_UPSCALE_HOME -Recurse -Filter 'upscayl-bin.exe' | Select-Object -First 1
+          $env:VK_LOADER_DEBUG = 'error,warn,driver'
+          $ErrorActionPreference = 'Continue'
+          & $bin.FullName -i tests/fixtures/pattern.jpg -o "$env:RUNNER_TEMP\dbg.jpg" -m (Join-Path $env:PHOTO_UPSCALE_HOME 'models') -n upscayl-standard-4x -s 2 2>&1 | Select-Object -First 60 | ForEach-Object { Write-Host "$_" }
+          Write-Host "direct engine exit: $LASTEXITCODE"
+          $ErrorActionPreference = 'Stop'
+          $env:VK_LOADER_DEBUG = $null
           $o = pwsh -NoProfile -File scripts/upscale.ps1 -WhichGpu | Out-String; Write-Host $o
           if ($o -notmatch 'strong: no') { throw 'a software renderer must not count as a strong chip' }
           foreach ($shell in 'pwsh', 'powershell') {
