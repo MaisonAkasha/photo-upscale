@@ -1,0 +1,132 @@
+name: test
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ENGINE_TAG: "20251207-174704"
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-13]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PHOTO_UPSCALE_HOME: ${{ runner.temp }}/photo-upscale
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: GPU choice logic (fake device lists, no engine run)
+        run: |
+          set -euo pipefail
+          mkdir -p "$PHOTO_UPSCALE_HOME"
+          L="$PHOTO_UPSCALE_HOME/gpus-$ENGINE_TAG.txt"
+          printf '0|llvmpipe (LLVM 15.0.7, 256 bits)\n1|NVIDIA GeForce RTX 4090\n2|Intel(R) UHD Graphics 770\n' > "$L"
+          bash scripts/upscale.sh --which-gpu | tee out.txt
+          grep -q "chosen: 1 (NVIDIA GeForce RTX 4090), strong: yes" out.txt
+          printf '0|llvmpipe (LLVM 15.0.7, 256 bits)\n1|Intel(R) UHD Graphics 770\n' > "$L"
+          bash scripts/upscale.sh --which-gpu | tee out.txt
+          grep -q "chosen: 1 (Intel(R) UHD Graphics 770), strong: no" out.txt
+          printf '0|AMD Radeon(TM) Graphics\n1|AMD Radeon RX 7900 XTX\n' > "$L"
+          bash scripts/upscale.sh --which-gpu | tee out.txt
+          grep -q "chosen: 1 (AMD Radeon RX 7900 XTX), strong: yes" out.txt
+          mv "$L" "$L.fake"   # the real device list is probed next
+
+      - name: Upscale with the runner as it is
+        run: |
+          set -uo pipefail
+          mkdir -p work && cp tests/fixtures/pattern.jpg work/
+          bash scripts/upscale.sh work/pattern.jpg > out.txt 2>&1; code=$?
+          cat out.txt; cat "$PHOTO_UPSCALE_HOME/gpus-$ENGINE_TAG.txt" || true
+          if [ $code -eq 0 ]; then
+            python tests/check_width.py tests/fixtures/pattern.jpg work/upscaled/pattern-x4.jpg 4
+            echo "RESULT: upscaled on the runner's own Vulkan device"
+          elif [ $code -eq 5 ] && grep -q "No usable graphics chip" out.txt; then
+            echo "RESULT: no Vulkan device on this runner, clear message and exit 5 (no crash)"
+          else
+            echo "unexpected exit $code"; exit 1
+          fi
+
+      - name: Software Vulkan driver (lavapipe), test only (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
+          L="$PHOTO_UPSCALE_HOME/gpus-$ENGINE_TAG.txt"; [ -f "$L" ] && mv "$L" "$L.before-lavapipe"
+          bash scripts/upscale.sh --which-gpu | tee out.txt
+          grep -q "strong: no" out.txt           # a software renderer never triggers the heavy TTA mode
+          bash scripts/upscale.sh work/pattern.jpg
+          ls work/upscaled
+          f=$(ls work/upscaled/pattern-x4*.jpg | tail -1)
+          python tests/check_width.py tests/fixtures/pattern.jpg "$f" 4
+          bash scripts/upscale.sh work/pattern.jpg
+          test "$(ls work/upscaled/pattern-x4*.jpg | wc -l)" -ge 2   # second run: new file, nothing overwritten
+          mkdir -p batch && cp tests/fixtures/pattern.jpg batch/a.jpg && cp tests/fixtures/pattern.jpg batch/b.jpg
+          bash scripts/upscale.sh --format jpg batch && bash scripts/upscale.sh --format jpg batch
+          ls batch/upscaled batch/upscaled-2
+          python tests/check_width.py tests/fixtures/pattern.jpg batch/upscaled-2/a.jpg 4
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PHOTO_UPSCALE_HOME: ${{ runner.temp }}\photo-upscale
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: GPU choice logic (fake device lists, PowerShell 7)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path $env:PHOTO_UPSCALE_HOME | Out-Null
+          $L = Join-Path $env:PHOTO_UPSCALE_HOME "gpus-$env:ENGINE_TAG.txt"
+          Set-Content $L "0|Microsoft Basic Render Driver`n1|NVIDIA GeForce RTX 4090`n2|Intel(R) UHD Graphics 770"
+          $o = pwsh -NoProfile -File scripts/upscale.ps1 -WhichGpu | Out-String; Write-Host $o
+          if ($o -notmatch 'chosen: 1 \(NVIDIA GeForce RTX 4090\), strong: yes') { throw 'wrong GPU choice' }
+          Set-Content $L "0|Intel(R) UHD Graphics 770`n1|AMD Radeon RX 7900 XTX"
+          $o = powershell -NoProfile -ExecutionPolicy Bypass -File scripts/upscale.ps1 -WhichGpu | Out-String; Write-Host $o
+          if ($o -notmatch 'chosen: 1 \(AMD Radeon RX 7900 XTX\), strong: yes') { throw 'wrong GPU choice in PowerShell 5.1' }
+          Move-Item $L "$L.fake"
+
+      - name: Diagnose Vulkan on the runner
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion | Format-Table | Out-String | Write-Host
+          Write-Host "vulkan-1.dll in System32: $(Test-Path C:\Windows\System32\vulkan-1.dll)"
+          Write-Host "vcomp140.dll in System32: $(Test-Path C:\Windows\System32\vcomp140.dll)"
+
+      - name: Upscale with the runner as it is (PowerShell 7 and 5.1)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path work | Out-Null
+          Copy-Item tests/fixtures/pattern.jpg work/
+          foreach ($shell in 'pwsh', 'powershell') {
+            $o = & $shell -NoProfile -ExecutionPolicy Bypass -File scripts/upscale.ps1 work/pattern.jpg 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            Write-Host "[$shell] exit $code`n$o"
+            if ($code -eq 0) {
+              $f = Get-ChildItem work/upscaled -Filter 'pattern-x4*.jpg' | Sort-Object Name | Select-Object -Last 1
+              python tests/check_width.py tests/fixtures/pattern.jpg $f.FullName 4
+              if ($LASTEXITCODE -ne 0) { throw 'wrong width' }
+              Write-Host "RESULT [$shell]: upscaled on the runner's Vulkan device"
+            } elseif ($code -eq 5 -and $o -match 'No usable graphics chip') {
+              Write-Host "RESULT [$shell]: no usable Vulkan on this runner, clear message and exit 5 (no crash)"
+            } else { throw "unexpected exit $code" }
+          }
+          Get-Content (Join-Path $env:PHOTO_UPSCALE_HOME "gpus-$env:ENGINE_TAG.txt") -ErrorAction SilentlyContinue
