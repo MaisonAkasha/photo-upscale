@@ -84,12 +84,12 @@ for f in "$MODEL.bin" "$MODEL.param"; do
 done
 
 # --- Graphics chips: listed once with a 16x16 test image, then the strongest one is picked. ----------
-# Score: 0 software renderer (never picked when a real chip exists), 1 integrated chip,
+# Score: 0 software renderer (never picked when a real chip exists), 1 integrated or virtual-machine chip,
 # 2 dedicated GPU or Apple silicon.
 gpu_score() {
   case "$1" in
     *llvmpipe*|*SwiftShader*|*lavapipe*) echo 0 ;;
-    *Intel*|*UHD*|*Iris*|*"Radeon(TM) Graphics"*|*"Radeon Graphics"*|*"Vega "[0-9]*" Graphics"*) echo 1 ;;
+    *Paravirtual*|*VMware*|*VirtualBox*|*virtio*|*Intel*|*UHD*|*Iris*|*"Radeon(TM) Graphics"*|*"Radeon Graphics"*|*"Vega "[0-9]*" Graphics"*) echo 1 ;;
     *) echo 2 ;;
   esac
 }

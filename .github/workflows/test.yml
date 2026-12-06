@@ -145,7 +145,11 @@ jobs:
           7z x $a "-o$m" -y | Out-Null
           $icd = Get-ChildItem $m -Recurse -Filter 'lvp_icd.x86_64.json' | Select-Object -First 1
           if (-not $icd) { throw 'lavapipe ICD not found in the Mesa archive' }
-          $env:VK_DRIVER_FILES = $icd.FullName; $env:VK_ICD_FILENAMES = $icd.FullName
+          # The runner is elevated, and the Vulkan loader ignores VK_* variables for elevated processes:
+          # register the software driver the documented way, in the registry of this throwaway machine only.
+          $k = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+          New-Item -Path $k -Force | Out-Null
+          New-ItemProperty -Path $k -Name $icd.FullName -PropertyType DWord -Value 0 -Force | Out-Null
           Write-Host "ICD: $($icd.FullName)"; Get-Content $icd.FullName | Write-Host
           Write-Host "vulkan-1.dll version: $((Get-Item C:\Windows\System32\vulkan-1.dll).VersionInfo.FileVersion)"
           $L = Join-Path $env:PHOTO_UPSCALE_HOME "gpus-$env:ENGINE_TAG.txt"

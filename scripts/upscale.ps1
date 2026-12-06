@@ -84,7 +84,7 @@ foreach ($f in @("$ModelName.bin", "$ModelName.param")) {
 # Score: 0 software renderer, 1 integrated chip, 2 dedicated GPU.
 function Get-GpuScore([string]$Name) {
     if ($Name -match 'llvmpipe|SwiftShader|lavapipe|Basic Render') { return 0 }
-    if ($Name -match 'Intel|UHD|Iris|Radeon\(TM\) Graphics|Radeon Graphics|Vega \d+ Graphics|Adreno') { return 1 }
+    if ($Name -match 'Paravirtual|VMware|VirtualBox|virtio|Hyper-V|Intel|UHD|Iris|Radeon\(TM\) Graphics|Radeon Graphics|Vega \d+ Graphics|Adreno') { return 1 }
     return 2
 }
 $GpuList = Join-Path $HomeDir "gpus-$EngineTag.txt"
