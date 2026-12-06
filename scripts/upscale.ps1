@@ -2,7 +2,7 @@
 # Enlarges and sharpens photos 100% locally with the open-source Upscayl engine (upscayl-bin, Real-ESRGAN),
 # without installing the Upscayl app, without an account.
 #
-#   powershell -ExecutionPolicy Bypass -File upscale.ps1 [-Fast] [-Model standard|high-fidelity|lite]
+#   powershell -ExecutionPolicy Bypass -File upscale.ps1 [-WhichGpu] [-Fast] [-Model standard|high-fidelity|lite]
 #       [-Tta|-NoTta] [-Gpu N] [-Scale 2|3|4] [-Format jpg|png|webp] <photo or folder> [output folder]
 #
 # First run downloads the engine and the AI model once into %LOCALAPPDATA%\photo-upscale
@@ -11,8 +11,9 @@
 # the extra-accurate TTA mode. Never overwrites a file, never deletes anything.
 
 param(
-    [Parameter(Mandatory = $true, Position = 0)][string]$InputPath,
+    [Parameter(Position = 0)][string]$InputPath = '',
     [Parameter(Position = 1)][string]$OutputPath = '',
+    [switch]$WhichGpu,
     [switch]$Fast,
     [ValidateSet('standard', 'high-fidelity', 'lite')][string]$Model = 'standard',
     [switch]$Tta,
@@ -43,8 +44,10 @@ $ModelsDir = Join-Path $HomeDir 'models'
 
 $ModelName = switch ($Model) { 'standard' { 'upscayl-standard-4x' } 'high-fidelity' { 'high-fidelity-4x' } 'lite' { 'upscayl-lite-4x' } }
 if ($Fast) { $ModelName = 'upscayl-lite-4x' }
-if (-not (Test-Path -LiteralPath $InputPath)) { Write-Error "Not found: $InputPath"; exit 2 }
-$InputItem = Get-Item -LiteralPath $InputPath
+if (-not $WhichGpu) {
+    if (-not $InputPath -or -not (Test-Path -LiteralPath $InputPath)) { [Console]::Error.WriteLine("Not found: $InputPath"); exit 2 }
+    $InputItem = Get-Item -LiteralPath $InputPath
+}
 
 function Get-Checked([string]$Url, [string]$Dest, [string]$Expected) {
     # Download to .part, check the SHA-256, keep it only if it matches (a bad file is renamed .rejected).
@@ -53,7 +56,7 @@ function Get-Checked([string]$Url, [string]$Dest, [string]$Expected) {
     $got = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash
     if ($got -ne $Expected.ToUpper()) {
         Move-Item -LiteralPath $part -Destination "$Dest.rejected" -Force
-        Write-Error "Checksum mismatch for $(Split-Path -Leaf $Dest): download refused."
+        [Console]::Error.WriteLine("Checksum mismatch for $(Split-Path -Leaf $Dest): download refused.")
         exit 3
     }
     Move-Item -LiteralPath $part -Destination $Dest -Force
@@ -92,7 +95,14 @@ if (-not (Test-Path -LiteralPath $GpuList) -or ((Get-Item -LiteralPath $GpuList)
     [IO.File]::WriteAllBytes($probe, [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR42mNoSAkgCTGMahjVMHw1AADuqTQQYa2YMwAAAABJRU5ErkJggg=='))
     $ErrorActionPreference = 'Continue'   # the engine writes its device list on stderr
     $lines = & $Bin -i $probe -o (Join-Path $probeDir 'probe-out.png') -m $ModelsDir -n $ModelName -s 2 2>&1 | ForEach-Object { "$_" }
+    $probeCode = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
+    if ($probeCode -eq -1073741515) {   # 0xC0000135: a DLL the engine needs is missing
+        Write-Host 'The upscaling engine could not start: a Windows component is missing, either the Vulkan runtime'
+        Write-Host '(vulkan-1.dll, installed with every graphics driver) or the Microsoft Visual C++ Redistributable.'
+        Write-Host 'No usable graphics chip (Vulkan) was found. Update the graphics driver, then try again.'
+        exit 5
+    }
     $found = @{}
     foreach ($l in $lines) { if ($l -match '^\[(\d+) ([^\]]+)\]') { $found[$Matches[1]] = $Matches[2] } }
     $found.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)|$($_.Value)" } | Set-Content -LiteralPath $GpuList -Encoding UTF8
@@ -106,6 +116,18 @@ if (Test-Path -LiteralPath $GpuList) {
         $s = Get-GpuScore $parts[1]
         if ($s -gt $bestScore) { $bestScore = $s; $bestId = $parts[0]; $bestName = $parts[1] }
     }
+}
+
+if ($count -eq 0) {
+    Write-Host 'No usable graphics chip (Vulkan) was found: the upscaling engine needs one and has no CPU mode.'
+    Write-Host 'Update the graphics driver, or use a computer with a graphics chip (most PCs).'
+    exit 5
+}
+if ($WhichGpu) {
+    $chosen = if ($Gpu -ge 0) { $Gpu } else { $bestId }
+    $strong = if ($bestScore -ge 2) { 'yes' } else { 'no' }
+    Write-Host "graphics chips found: $count; chosen: $chosen ($bestName), strong: $strong"
+    exit 0
 }
 
 $engineArgs = @('-m', $ModelsDir, '-n', $ModelName, '-s', "$Scale")
@@ -141,5 +163,5 @@ if (-not $isFile) {
     $out = Get-FreeName (Join-Path $out ("{0}-x{1}" -f $InputItem.BaseName, $Scale)) ".$ext"
     & $Bin -i $InputItem.FullName -o $out @engineArgs
 }
-if ($LASTEXITCODE -ne 0) { Write-Error "The upscaling engine failed (code $LASTEXITCODE)."; exit $LASTEXITCODE }
+if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine("The upscaling engine failed (code $LASTEXITCODE)."); exit $LASTEXITCODE }
 Write-Host "Done: $out"

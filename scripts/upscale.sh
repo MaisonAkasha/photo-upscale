@@ -2,7 +2,7 @@
 # photo-upscale: enlarge and sharpen photos 100% locally with the open-source Upscayl engine
 # (upscayl-bin, Real-ESRGAN), without installing the Upscayl app, without an account. macOS and Linux
 # (Windows: upscale.ps1, same behaviour).
-# Usage: upscale.sh [--fast] [--model standard|high-fidelity|lite] [--tta|--no-tta] [--gpu N]
+# Usage: upscale.sh [--which-gpu] [--fast] [--model standard|high-fidelity|lite] [--tta|--no-tta] [--gpu N]
 #                   [--scale 2|3|4] [--format jpg|png|webp] <photo or folder> [output folder]
 # First run downloads the engine and the AI model once (checked against fixed SHA-256 hashes).
 # When the computer has several graphics chips, the most powerful one is used explicitly; on a strong
@@ -16,7 +16,7 @@ HOME_DIR="${PHOTO_UPSCALE_HOME:-$HOME/.local/share/photo-upscale}"
 ENGINE_DIR="$HOME_DIR/engine-$ENGINE_TAG"
 MODELS_DIR="$HOME_DIR/models"
 
-MODEL="upscayl-standard-4x"; SCALE=4; FORMAT=""; TTA="auto"; GPU=""
+MODEL="upscayl-standard-4x"; SCALE=4; FORMAT=""; TTA="auto"; GPU=""; WHICH=no
 while [ $# -gt 0 ]; do
   case "$1" in
     --fast) MODEL="upscayl-lite-4x"; shift ;;
@@ -28,17 +28,18 @@ while [ $# -gt 0 ]; do
     --tta) TTA="on"; shift ;;
     --no-tta) TTA="off"; shift ;;
     --gpu) GPU="${2:-}"; shift 2 ;;
+    --which-gpu) WHICH=yes; shift ;;
     --scale) SCALE="${2:-}"; shift 2 ;;
     --format) FORMAT="${2:-}"; shift 2 ;;
     -h|--help) sed -n 2,10p "$0"; exit 0 ;;
     *) break ;;
   esac
 done
-[ $# -ge 1 ] || { echo "Usage: upscale.sh [--fast] [--model standard|high-fidelity|lite] [--tta|--no-tta] [--gpu N] [--scale 2|3|4] [--format jpg|png|webp] <photo or folder> [output folder]" >&2; exit 2; }
+[ $# -ge 1 ] || [ "$WHICH" = yes ] || { echo "Usage: upscale.sh [--fast] [--model standard|high-fidelity|lite] [--tta|--no-tta] [--gpu N] [--scale 2|3|4] [--format jpg|png|webp] <photo or folder> [output folder]" >&2; exit 2; }
 case "$SCALE" in 2|3|4) ;; *) echo "scale must be 2, 3 or 4" >&2; exit 2 ;; esac
 case "$FORMAT" in ""|jpg|png|webp) ;; *) echo "format must be jpg, png or webp" >&2; exit 2 ;; esac
 case "$GPU" in ""|[0-9]|[0-9][0-9]) ;; *) echo "gpu must be a number (0, 1, ...)" >&2; exit 2 ;; esac
-INPUT="$1"; [ -e "$INPUT" ] || { echo "Not found: $INPUT" >&2; exit 2; }
+INPUT="${1:-}"; [ "$WHICH" = yes ] || [ -e "$INPUT" ] || { echo "Not found: $INPUT" >&2; exit 2; }
 
 sha_of() { if command -v shasum >/dev/null; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi; }
 fetch() { # url dest expected_sha
@@ -106,6 +107,15 @@ while IFS='|' read -r id name; do
   COUNT=$((COUNT + 1)); s=$(gpu_score "$name")
   if [ "$s" -gt "$BEST_SCORE" ]; then BEST_SCORE=$s; BEST_ID=$id; BEST_NAME=$name; fi
 done < "$GPU_LIST"
+if [ "$COUNT" -eq 0 ]; then
+  echo "No usable graphics chip (Vulkan) was found: the upscaling engine needs one and has no CPU mode." >&2
+  echo "Update the graphics driver, or use a computer with a graphics chip (every Mac, most PCs)." >&2
+  exit 5
+fi
+if [ "$WHICH" = yes ]; then
+  echo "graphics chips found: $COUNT; chosen: ${GPU:-$BEST_ID} ($BEST_NAME), strong: $([ "$BEST_SCORE" -ge 2 ] && echo yes || echo no)"
+  exit 0
+fi
 ARGS=(-m "$MODELS_DIR" -n "$MODEL" -s "$SCALE")
 if [ -n "$GPU" ]; then ARGS+=(-g "$GPU")
 elif [ "$COUNT" -ge 2 ] && [ -n "$BEST_ID" ]; then ARGS+=(-g "$BEST_ID"); echo "Using graphics chip $BEST_ID: $BEST_NAME"; fi
