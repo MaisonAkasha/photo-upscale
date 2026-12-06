@@ -47,7 +47,7 @@ jobs:
 
       - name: Upscale with the runner as it is
         run: |
-          set -uo pipefail
+          set +e   # the script's own exit code is checked below
           mkdir -p work && cp tests/fixtures/pattern.jpg work/
           bash scripts/upscale.sh work/pattern.jpg > out.txt 2>&1; code=$?
           cat out.txt; cat "$PHOTO_UPSCALE_HOME/gpus-$ENGINE_TAG.txt" || true
@@ -131,3 +131,37 @@ jobs:
             } else { throw "unexpected exit $code" }
           }
           Get-Content (Join-Path $env:PHOTO_UPSCALE_HOME "gpus-$env:ENGINE_TAG.txt") -ErrorAction SilentlyContinue
+          exit 0
+
+      - name: Software Vulkan driver (Mesa lavapipe), test only, then upscale (PowerShell 7 and 5.1)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $a = Join-Path $env:RUNNER_TEMP 'mesa.7z'
+          Invoke-WebRequest 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z' -OutFile $a
+          if ((Get-FileHash $a -Algorithm SHA256).Hash -ne '64E84CF13D67DD354640BF443ED0445E6A83AFD06A5729F0750B3744D633B3F1') { throw 'mesa checksum' }
+          $m = Join-Path $env:RUNNER_TEMP 'mesa'
+          7z x $a "-o$m" -y | Out-Null
+          $icd = Get-ChildItem $m -Recurse -Filter 'lvp_icd.x86_64.json' | Select-Object -First 1
+          if (-not $icd) { throw 'lavapipe ICD not found in the Mesa archive' }
+          $env:VK_DRIVER_FILES = $icd.FullName; $env:VK_ICD_FILENAMES = $icd.FullName
+          $L = Join-Path $env:PHOTO_UPSCALE_HOME "gpus-$env:ENGINE_TAG.txt"
+          if (Test-Path $L) { Move-Item $L "$L.before-lavapipe" -Force }
+          $o = pwsh -NoProfile -File scripts/upscale.ps1 -WhichGpu | Out-String; Write-Host $o
+          if ($o -notmatch 'strong: no') { throw 'a software renderer must not count as a strong chip' }
+          foreach ($shell in 'pwsh', 'powershell') {
+            & $shell -NoProfile -ExecutionPolicy Bypass -File scripts/upscale.ps1 work/pattern.jpg
+            if ($LASTEXITCODE -ne 0) { throw "[$shell] upscale failed with exit $LASTEXITCODE" }
+          }
+          $files = @(Get-ChildItem work/upscaled -Filter 'pattern-x4*.jpg')
+          Write-Host ($files.Name -join ', ')
+          if ($files.Count -lt 2) { throw 'second run should have written a new file' }
+          foreach ($f in $files) { python tests/check_width.py tests/fixtures/pattern.jpg $f.FullName 4; if ($LASTEXITCODE -ne 0) { throw 'wrong width' } }
+          New-Item -ItemType Directory -Force -Path batch | Out-Null
+          Copy-Item tests/fixtures/pattern.jpg batch/a.jpg; Copy-Item tests/fixtures/pattern.jpg batch/b.jpg
+          pwsh -NoProfile -File scripts/upscale.ps1 -Format jpg batch; if ($LASTEXITCODE -ne 0) { throw 'batch 1' }
+          pwsh -NoProfile -File scripts/upscale.ps1 -Format jpg batch; if ($LASTEXITCODE -ne 0) { throw 'batch 2' }
+          python tests/check_width.py tests/fixtures/pattern.jpg batch/upscaled-2/a.jpg 4
+          if ($LASTEXITCODE -ne 0) { throw 'batch width' }
+          exit 0
