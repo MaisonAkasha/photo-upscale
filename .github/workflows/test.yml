@@ -18,13 +18,13 @@ jobs:
         os: [ubuntu-latest, macos-latest, macos-13]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    env:
-      PHOTO_UPSCALE_HOME: ${{ runner.temp }}/photo-upscale
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - name: Engine folder in the runner's temp space
+        run: echo "PHOTO_UPSCALE_HOME=$RUNNER_TEMP/photo-upscale" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -82,10 +82,11 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      PHOTO_UPSCALE_HOME: ${{ runner.temp }}\photo-upscale
     steps:
       - uses: actions/checkout@v4
+      - name: Engine folder in the runner's temp space
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_ENV -Value "PHOTO_UPSCALE_HOME=$env:RUNNER_TEMP\photo-upscale"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
